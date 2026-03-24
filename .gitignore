@@ -1,0 +1,2 @@
+# Never commit the Ed25519 private key used for MCP Registry HTTP auth.
+key.pem

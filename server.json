@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.nursinghomedatabase/mcp",
+  "title": "Nursing Home Database",
+  "description": "MCP server for US nursing facility search and ownership lookup (NursingHomeDatabase).",
+  "version": "1.0.1",
+  "repository": {
+    "url": "https://github.com/jmtroller/nhd-mcp-public-documentation",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.nursinghomedatabase.com/mcp"
+    }
+  ]
+}
+
