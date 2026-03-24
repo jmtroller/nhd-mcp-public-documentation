@@ -1,83 +1,77 @@
-# Nursing Home Database — MCP Registry publishing
+# Nursing Home Database — MCP
 
-This folder holds **`server.json`** for the official MCP Registry (`mcp-publisher`) and the **Ed25519 key** used for HTTP domain authentication.
+Public documentation for the **Nursing Home Database** [Model Context Protocol](https://modelcontextprotocol.io/) server. It exposes US nursing facility search, detail, ownership, and owner portfolio data to AI assistants and other MCP clients.
 
-## Public GitHub repo
+**Website:** [nursinghomedatabase.com](https://www.nursinghomedatabase.com)  
+**Contact:** [Contact page](https://www.nursinghomedatabase.com/contact)
 
-The registry expects a **public** documentation repo (metadata only; the MCP runs on your servers):
+## MCP endpoint
 
-**https://github.com/jmtroller/nhd-mcp-public-documentation**
+| | |
+|---|---|
+| **Transport** | Streamable HTTP (JSON-RPC 2.0 over HTTPS) |
+| **URL** | `https://mcp.nursinghomedatabase.com/mcp` |
+| **Auth** | None required for discovery and tools (public access) |
 
-Create that repo on GitHub (empty or with a README), then push **only** safe files from this folder:
+Send a standard MCP session: `initialize` → `notifications/initialized` (optional; may receive HTTP 204) → `tools/list` → `tools/call` as needed.
 
-| Include | Notes |
-|--------|--------|
-| `server.json` | Registry metadata (same as published) |
-| `README.md` | Human-facing docs for integrators |
-| `mcp-registry-auth` | Optional; public proof line (not secret) |
+## Tools
 
-**Do not** commit `key.pem` (it is gitignored here).
+After `tools/list`, you will see tools such as:
 
-After the repo exists, bump `version` in `server.json` and run `mcp-publisher publish` so the registry shows the real `repository.url`.
+| Tool | Purpose |
+|------|---------|
+| `search_facilities` | Search facilities by name, geography, and filters |
+| `get_facility` | Get one facility by CMS provider number or site slug |
+| `get_facility_ownership` | Ownership records for a facility |
+| `search_owners` | Search owners by name |
+| `get_owner` | Owner portfolio by `web_owner` slug |
+| `get_data_freshness` | Dataset freshness metadata |
 
-## Paths on this machine
+Exact parameters and schemas are returned in the `tools/list` response (`inputSchema` per tool).
 
-| Item | Path |
-|------|------|
-| Registry metadata | `Laravel/public-repo-contents/server.json` |
-| Private key (do not commit) | `Laravel/public-repo-contents/key.pem` |
-| Proof line (same as public URL) | `Laravel/public-repo-contents/mcp-registry-auth` |
-| Laravel serves proof from | `Laravel/mcp-registry-auth` (copy of the line above) |
+## MCP Registry
 
-## Why `mcp-publisher login` can fail with HTTP 401
+This server is listed in the official MCP Registry as **`com.nursinghomedatabase/mcp`**.
 
-The registry loads the public key from:
+- Registry metadata for clients and automation: [`server.json`](./server.json) in this repository.
+- Search API: `https://registry.modelcontextprotocol.io/v0.1/servers?search=com.nursinghomedatabase`
 
-`https://nursinghomedatabase.com/.well-known/mcp-registry-auth`  
-**(apex domain, no `www`)**
+## REST API (same backend)
 
-If nginx on the apex server only does `return 301 https://www...`, the registry sees **HTTP 301** and does **not** follow it — login fails with *"failed to fetch key"*.
+JSON discovery APIs are also available under the main site, for example:
 
-### Fix (nginx): serve apex `/.well-known` with 200
+- `GET https://www.nursinghomedatabase.com/api/v1/nh/capabilities`
+- `GET https://www.nursinghomedatabase.com/api/v1/nh/...` (see site documentation)
 
-In the **redirect** `server` block for `nursinghomedatabase.com` / `*.nursinghomedatabase.com`, add a `location` **before** the blanket redirect so the proof is fetched with a normal 200 body (proxy to www is fine):
+MCP and REST share the same underlying data layer.
 
-```nginx
-location = /.well-known/mcp-registry-auth {
-    proxy_pass https://www.nursinghomedatabase.com/.well-known/mcp-registry-auth;
-    proxy_ssl_server_name on;
-    proxy_set_header Host www.nursinghomedatabase.com;
+## Example: Cursor / IDE config
+
+Add a **Streamable HTTP** MCP server pointing at the URL above, for example:
+
+```json
+{
+  "mcpServers": {
+    "nursing-home-database": {
+      "type": "streamableHttp",
+      "url": "https://mcp.nursinghomedatabase.com/mcp"
+    }
+  }
 }
-
-location / {
-    return 301 https://www.nursinghomedatabase.com$request_uri;
-}
 ```
 
-Reload nginx, then verify:
+Adjust field names to match your client’s MCP configuration format.
 
-```bash
-curl -sI https://nursinghomedatabase.com/.well-known/mcp-registry-auth | head -1
-# expect: HTTP/2 200
-```
+## Repository contents
 
-## Publish commands (run from this directory)
+| File | Description |
+|------|-------------|
+| [`server.json`](./server.json) | Published MCP Registry manifest (name, version, remote URL) |
+| `README.md` | This file |
 
-1. Set a real `repository.url` in `server.json` (public GitHub repo).
-2. Ensure apex URL returns **200** (see above).
-3. Login and publish:
+There is no application source code in this repository; the MCP is implemented in the Nursing Home Database production environment.
 
-```bash
-cd /home/ubuntu/web/Laravel/public-repo-contents
-PRIVATE_KEY="$(openssl pkey -in key.pem -noout -text | grep -A3 'priv:' | tail -n +2 | tr -d ' :\n')"
-mcp-publisher login http --domain nursinghomedatabase.com --private-key "${PRIVATE_KEY}"
-mcp-publisher validate
-mcp-publisher publish --dry-run
-mcp-publisher publish
-```
+## License and data
 
-Verify:
-
-```bash
-curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=com.nursinghomedatabase/mcp"
-```
+Data is derived from public CMS and related sources; use is subject to the terms published on [nursinghomedatabase.com](https://www.nursinghomedatabase.com). For licensing or bulk use, use the site contact form.
