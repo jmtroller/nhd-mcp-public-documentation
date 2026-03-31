@@ -21,7 +21,7 @@ After `tools/list`, you will see tools such as:
 
 | Tool | Purpose |
 |------|---------|
-| `search_facilities` | Search facilities by name, geography, and filters |
+| `search_facilities` | Search facilities by name, geography, filters, or distance from a free-form address |
 | `get_facility` | Get one facility by CMS provider number or site slug |
 | `get_facility_ownership` | Ownership records for a facility |
 | `search_owners` | Search owners by name |
@@ -29,6 +29,16 @@ After `tools/list`, you will see tools such as:
 | `get_data_freshness` | Dataset freshness metadata |
 
 Exact parameters and schemas are returned in the `tools/list` response (`inputSchema` per tool).
+
+### `search_facilities` highlights
+
+`search_facilities` supports the usual location and rating filters plus address-based distance search.
+
+- `address`: free-form origin address, for example `150 Corporate Woods Drive, Magnolia, TX 77354`
+- `radius_miles`: optional positive number; defaults to `25` when `address` is provided
+- `sort=distance`: sorts nearest results first when using address-based search
+
+If the supplied address cannot be resolved to a valid location, the API returns an address-specific validation error rather than a generic internal failure.
 
 ## MCP Registry
 
@@ -45,6 +55,12 @@ JSON discovery APIs are also available under the main site, for example:
 - `GET https://www.nursinghomedatabase.com/api/v1/nh/...` (see site documentation)
 
 MCP and REST share the same underlying data layer.
+
+For REST callers, the facilities endpoint now supports:
+
+- `GET https://www.nursinghomedatabase.com/api/v1/nh/facilities?address=150+Corporate+Woods+Drive,+Magnolia,+TX+77354`
+- `GET https://www.nursinghomedatabase.com/api/v1/nh/facilities?address=150+Corporate+Woods+Drive,+Magnolia,+TX+77354&radius_miles=10`
+- `GET https://www.nursinghomedatabase.com/api/v1/nh/facilities?address=150+Corporate+Woods+Drive,+Magnolia,+TX+77354&radius_miles=10&sort=distance`
 
 ## Example: Cursor / IDE config
 
