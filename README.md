@@ -11,49 +11,37 @@ Public documentation for the **Nursing Home Database** [Model Context Protocol](
 |---|---|
 | **Transport** | Streamable HTTP (JSON-RPC 2.0 over HTTPS) |
 | **URL** | `https://mcp.nursinghomedatabase.com/mcp` |
-| **Auth** | None required for discovery and tools (public access) |
-| **Version** | `1.3.0` |
+| **Auth** | None required (public access) |
+| **Server name** | `nhd-mcp` |
+| **Version** | `1.4.0` |
 
 Send a standard MCP session: `initialize` → `notifications/initialized` (optional; may receive HTTP 204) → `tools/list` → `tools/call` as needed.
 
-## REST API (no MCP required)
-
-Same payload as the tools, over plain HTTPS. Families and GPT Actions should start here.
-
-| | |
-|---|---|
-| **Base** | `https://www.nursinghomedatabase.com/api/v1/nh` |
-| **OpenAPI 3** | `https://www.nursinghomedatabase.com/api/v1/nh/openapi.json` |
-| **Auth** | None |
-
-Example: `GET /facilities?address=500+E+Cesar+Chavez+St,+Austin,+TX+78701&radius_miles=15`  
-Compare: `GET /facilities/compare?ids=676266,455862`
-
 ## Tools
-
-After `tools/list`, you will see tools such as:
 
 | Tool | Purpose |
 |------|---------|
 | `search_facilities` | Finds certified SNFs near an address (or by name/city/state/ownership type) so you can shortlist more than three homes using hours, turnover, and inspection scores |
-| `search_facilities_by_ownership` | Same search, with CMS `ownership` type required. Call `list_distinct_values` with `field=ownership` first |
+| `search_facilities_by_ownership` | Same search, with CMS `ownership` type required (For profit / Non profit / Government, or an exact value from `list_distinct_values`) |
+| `summarize_facilities` | National or grouped stats (n, mean, min, max; optional median) for nurse hours, turnover, ratings, beds, fines. Prefer this over paging `search_facilities` |
 | `get_facility` | Opens one home by CMS provider number or site slug, with the same hours, turnover, inspection, beds, and penalty fields as search |
 | `compare_facilities` | Same schema for up to 25 CCNs/slugs — prefer this over looping `get_facility` (MCP is 60 req/min) |
+| `get_facility_changes` | Field-level diff of one home across two CMS monthly files. Defaults to the latest file versus the prior snapshot. Not owner names |
 | `get_facility_ownership` | Lists who owns a home and in what role |
 | `search_owners` | Finds nursing-home owners by name |
 | `get_owner` | Opens an owner’s portfolio of certified SNFs |
 | `list_file_dates` | Lists CMS monthly snapshot dates in the database so you can look at a prior month |
-| `list_distinct_values` | Distinct CMS values and counts for a ProviderInfo field (`ownership`, `state`, `sffstatus`, `chainname`, …) |
+| `list_distinct_values` | Lists distinct CMS values and counts for a ProviderInfo field (`ownership`, `state`, `sffstatus`, `chainname`, …) |
 | `get_data_freshness` | Reports when the latest CMS file was published and how many rows it contains |
 
-Exact parameters and schemas are returned in the `tools/list` response (`inputSchema` per tool).
+Exact `inputSchema` objects are returned in `tools/list`.
 
 ### Historical months (`filedate`)
 
 By default every lookup uses the **latest** CMS monthly file. To retrieve a prior month:
 
 1. Call `list_file_dates` (returns `current`, `filedates` newest first, and `known_gaps` for unpublished months).
-2. Pass one of those dates as `filedate` (`YYYY-MM-DD` or `YYYY-MM`) on `search_facilities`, `search_facilities_by_ownership`, `get_facility`, `get_facility_ownership`, `search_owners`, `get_owner`, or `list_distinct_values`.
+2. Pass one of those dates as `filedate` (`YYYY-MM-DD` or `YYYY-MM`) on `search_facilities`, `search_facilities_by_ownership`, `summarize_facilities`, `compare_facilities`, `get_facility`, `get_facility_ownership`, `search_owners`, `get_owner`, or `list_distinct_values`. `get_facility_changes` does not take `filedate`; pass `from` and `to`.
 
 CMS snapshots are stored as the first of the month (`YYYY-MM-01`). A value like `2026-07` or `2026-07-15` is normalized to `2026-07-01`. Unknown dates return a validation error — call `list_file_dates` rather than guessing.
 
@@ -73,13 +61,13 @@ Finds certified SNFs near an address so you can shortlist more than three homes 
 | `max_overall_rating` | integer | Maximum CMS overall star rating (already on REST; also on this MCP tool) |
 | `abuse_icon` | string | Filter by CMS abuse icon (`Y` / `N`, `true` / `false`) (already on REST; also on this MCP tool) |
 | `sffstatus` | string | When set, keep homes that have a CMS Special Focus Facility (or candidate) status (already on REST; also on this MCP tool) |
-| `ownership` | string | CMS ownership type. Prefixes `For profit`, `Non profit`, and `Government` match that kind. Call `list_distinct_values` with `field=ownership` for exact values |
+| `ownership` | string | CMS ownership type (`ProviderInfo.ownership`). Case-insensitive. Prefixes `For profit`, `Non profit`, and `Government` match that kind. Call `list_distinct_values` with `field=ownership` for the 13 exact values |
 | `sort` | string | Sort key (see [Sort keys](#sort-keys) below) |
 | `limit` | integer | Max results |
 | `offset` | integer | Pagination offset |
 | `filedate` | string | Optional CMS monthly snapshot from `list_file_dates` (defaults to the latest month) |
 
-If the supplied address cannot be resolved to a valid location, the API returns an address-specific validation error rather than a generic internal failure.
+If the supplied address cannot be resolved, the API returns an address-specific validation error.
 
 ### Facility payload (search and detail)
 
@@ -147,6 +135,31 @@ Same result schema as `search_facilities`, with `ownership` required. Use this w
 | `address` | string | no | Origin address for distance search |
 | `filedate` | string | no | CMS monthly snapshot from `list_file_dates` |
 
+### `summarize_facilities`
+
+Aggregate numeric CMS ProviderInfo fields across certified SNFs. Prefer this over paging `search_facilities` for national or grouped stats (government vs private hours, state means, etc.). Means are **facility-equal** (not bed-weighted). Facilities missing a metric are excluded from that metric’s n/mean/min/max only — values are not imputed. Not causal. Not a substitute for `get_facility` on a named home.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `metrics` | array of strings | yes | 1–20 keys: `tothrd`, `rnhrd`, `weekend_tothrd`, `weekend_rnhrd`, `totalnursingstaffturnover`, `registerednurseturnover`, `weighted_all_cycles_score`, `overall_rating`, `survey_rating`, `staffing_rating`, `quality_rating`, `bedcert`, `restot`, `fine_tot`, `fine_cnt`, `occupancy`. Synonyms: `total_nurse_hours`, `nurse_turnover`, `rn_turnover`, `survey_score` |
+| `group_by` | string | no | `ownership`, `ownership_kind` (Government / For profit / Non profit), `state`, `overall_rating`, `staffing_rating`, `survey_rating`, `quality_rating`, `sffstatus`, `abuse_icon`. Omit for one national (or filter-scoped) row |
+| `ownership` | string | no | Same prefix/exact filter as `search_facilities` |
+| `state` | string | no | Two-letter state |
+| `city` | string | no | Requires `state` |
+| `zip` | string | no | ZIP filter |
+| `abuse_icon` | string | no | Same as `search_facilities` |
+| `sffstatus` | string | no | Same as `search_facilities` |
+| `min_overall_rating` | integer | no | 1–5 |
+| `max_overall_rating` | integer | no | 1–5 |
+| `include_median` | boolean | no | Default false. When true, each stats object includes `median` |
+| `filedate` | string | no | CMS monthly snapshot from `list_file_dates` |
+
+REST: `GET /api/v1/nh/facilities/summary?metrics=tothrd,rnhrd&group_by=ownership_kind&include_median=true`
+
+Response `groups[]` each have `group_key`, `group_label`, `facilities_in_group`, and `stats` keyed by canonical metric (`n`, `mean`, `min`, `max`, optional `median`, `unit`). `facilities_in_scope` is the filter-matched count; per-metric `n` is the non-null count in that group. Unknown metric keys return `invalid_metric` with the allowed list.
+
+0% / 100% turnover and near-zero HPRD can be reporting artifacts.
+
 ### `list_distinct_values`
 
 Lists distinct CMS `ProviderInfo` values and row counts for a field in the active monthly snapshot. Omit `field` to see the allowed field catalog. `field=city` requires `state`.
@@ -157,6 +170,15 @@ Lists distinct CMS `ProviderInfo` values and row counts for a field in the activ
 | `state` | string | no | Two-letter state (required for `city`) |
 | `filedate` | string | no | CMS monthly snapshot from `list_file_dates` |
 
+### `compare_facilities`
+
+Same decision fields as `search_facilities`, for up to 25 CMS provider numbers or web slugs, on one snapshot. Ids past 25 are dropped. This is not a month-to-month diff; use `get_facility_changes` for that.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `ids` | array of strings | yes | CMS provider numbers or web slugs. Maximum 25 |
+| `filedate` | string | no | CMS monthly snapshot from `list_file_dates` |
+
 ### `get_facility`
 
 Opens one home by CMS provider number (`provnum`) or site slug. The `facility` object matches a `search_facilities` row (hours, turnover, inspection, beds, penalties, maps links).
@@ -165,6 +187,16 @@ Opens one home by CMS provider number (`provnum`) or site slug. The `facility` o
 |-----------|------|----------|-------------|
 | `id` | string | yes | Provider number or web slug |
 | `filedate` | string | no | CMS monthly snapshot from `list_file_dates` |
+
+### `get_facility_changes`
+
+Diff one home across two CMS monthly snapshots. Omit `from` and `to` to compare the latest file with the previous snapshot. `changes` is field-level: stars, nurse hours, turnover, weighted inspection score, the CMS abuse icon, Special Focus status, ownership type (for-profit / nonprofit / government, not the owner’s name), fines, beds, residents, and occupancy. A home missing from one of the two files is `found.from` or `found.to` false. That is not a closure.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | string | yes | CMS provider number or web slug |
+| `from` | string | no | Earlier filedate (`YYYY-MM-DD` or `YYYY-MM`). Omit to use the snapshot before `to` |
+| `to` | string | no | Later filedate. Omit to use the latest CMS file |
 
 ### `get_facility_ownership`
 
@@ -205,36 +237,30 @@ Reports latest CMS source dataset dates and row counts. No parameters. For a pri
 
 ## MCP Registry
 
-This server is listed in the official MCP Registry as **`com.nursinghomedatabase/mcp`**.
+Listed in the official MCP Registry as **`com.nursinghomedatabase/mcp`**.
 
-- Registry metadata for clients and automation: [`server.json`](./server.json) in this repository.
-- Search API: `https://registry.modelcontextprotocol.io/v0.1/servers?search=com.nursinghomedatabase`
+- Registry manifest: [`server.json`](./server.json)
+- Search: `https://registry.modelcontextprotocol.io/v0.1/servers?search=com.nursinghomedatabase`
 
 ## REST API (same backend)
 
-JSON discovery APIs are also available under the main site, for example:
+JSON discovery APIs are also available under the main site:
 
 - `GET https://www.nursinghomedatabase.com/api/v1/nh/capabilities`
 - `GET https://www.nursinghomedatabase.com/api/v1/nh/file-dates`
-- `GET https://www.nursinghomedatabase.com/api/v1/nh/...` (see site documentation)
-
-REST callers can pass `filedate=YYYY-MM-DD` (or `YYYY-MM`) on facilities and owners endpoints the same way MCP tools do. `min_overall_rating`, `max_overall_rating`, `abuse_icon`, `sffstatus`, and `ownership` are query parameters on `GET /api/v1/nh/facilities`.
-
-MCP and REST share the same underlying data layer.
-
-For REST callers, the facilities endpoint now supports:
-
 - `GET https://www.nursinghomedatabase.com/api/v1/nh/facilities?address=150+Corporate+Woods+Drive,+Magnolia,+TX+77354`
-- `GET https://www.nursinghomedatabase.com/api/v1/nh/facilities?address=150+Corporate+Woods+Drive,+Magnolia,+TX+77354&radius_miles=10`
 - `GET https://www.nursinghomedatabase.com/api/v1/nh/facilities?address=150+Corporate+Woods+Drive,+Magnolia,+TX+77354&radius_miles=10&sort=distance`
 - `GET https://www.nursinghomedatabase.com/api/v1/nh/facilities?state=TX&min_overall_rating=4&sort=tothrd`
 - `GET https://www.nursinghomedatabase.com/api/v1/nh/facilities?state=TX&filedate=2026-07-01`
 - `GET https://www.nursinghomedatabase.com/api/v1/nh/field-values?field=ownership`
 - `GET https://www.nursinghomedatabase.com/api/v1/nh/facilities?state=TX&ownership=Non+profit`
+- `GET https://www.nursinghomedatabase.com/api/v1/nh/facilities/summary?metrics=tothrd,rnhrd,totalnursingstaffturnover&group_by=ownership_kind`
+
+REST callers can pass `filedate=YYYY-MM-DD` (or `YYYY-MM`) on facilities and owners endpoints the same way MCP tools do. `min_overall_rating`, `max_overall_rating`, `abuse_icon`, `sffstatus`, and `ownership` are query parameters on `GET /api/v1/nh/facilities`.
+
+MCP and REST share the same underlying data layer.
 
 ## Example: Cursor / IDE config
-
-Add a **Streamable HTTP** MCP server pointing at the URL above, for example:
 
 ```json
 {
@@ -247,17 +273,6 @@ Add a **Streamable HTTP** MCP server pointing at the URL above, for example:
 }
 ```
 
-Adjust field names to match your client’s MCP configuration format.
-
-## Repository contents
-
-| File | Description |
-|------|-------------|
-| [`server.json`](./server.json) | Published MCP Registry manifest (name, version, remote URL) |
-| `README.md` | This file |
-
-There is no application source code in this repository; the MCP is implemented in the Nursing Home Database production environment.
-
 ## License and data
 
-Data is derived from public CMS and related sources; use is subject to the terms published on [nursinghomedatabase.com](https://www.nursinghomedatabase.com). For licensing or bulk use, use the site contact form.
+Data is derived from public CMS and related sources. Use is subject to the terms published on [nursinghomedatabase.com](https://www.nursinghomedatabase.com).
